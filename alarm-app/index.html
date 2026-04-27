@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>アラームアプリ</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: 'Segoe UI', sans-serif;
+      background: #1a1a2e;
+      color: #eee;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
+    }
+
+    .container {
+      background: #16213e;
+      border-radius: 20px;
+      padding: 40px;
+      width: 360px;
+      box-shadow: 0 20px 60px rgba(0,0,0,0.5);
+      text-align: center;
+    }
+
+    h1 {
+      font-size: 18px;
+      letter-spacing: 4px;
+      color: #a0aec0;
+      margin-bottom: 30px;
+      text-transform: uppercase;
+    }
+
+    #clock {
+      font-size: 64px;
+      font-weight: 700;
+      letter-spacing: 2px;
+      color: #e2e8f0;
+      margin-bottom: 8px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    #date {
+      font-size: 14px;
+      color: #718096;
+      margin-bottom: 36px;
+    }
+
+    .alarm-section {
+      background: #0f3460;
+      border-radius: 14px;
+      padding: 24px;
+      margin-bottom: 20px;
+    }
+
+    .alarm-section label {
+      display: block;
+      font-size: 12px;
+      letter-spacing: 2px;
+      color: #a0aec0;
+      margin-bottom: 12px;
+      text-transform: uppercase;
+    }
+
+    #alarm-time {
+      width: 100%;
+      padding: 12px;
+      font-size: 28px;
+      text-align: center;
+      background: #1a1a2e;
+      color: #e2e8f0;
+      border: 2px solid #2d3748;
+      border-radius: 10px;
+      outline: none;
+      transition: border-color 0.2s;
+    }
+
+    #alarm-time:focus { border-color: #4299e1; }
+
+    .btn-row {
+      display: flex;
+      gap: 12px;
+      margin-top: 20px;
+    }
+
+    button {
+      flex: 1;
+      padding: 14px;
+      border: none;
+      border-radius: 10px;
+      font-size: 15px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: transform 0.1s, opacity 0.2s;
+    }
+
+    button:active { transform: scale(0.97); }
+
+    #btn-set    { background: #4299e1; color: #fff; }
+    #btn-cancel { background: #2d3748; color: #a0aec0; }
+
+    #btn-stop {
+      background: #e53e3e;
+      color: #fff;
+      display: none;
+      width: 100%;
+      margin-top: 16px;
+      padding: 16px;
+      font-size: 16px;
+      border-radius: 12px;
+    }
+
+    #status {
+      margin-top: 20px;
+      font-size: 14px;
+      color: #68d391;
+      min-height: 22px;
+      letter-spacing: 1px;
+    }
+
+    #status.ringing {
+      color: #fc8181;
+      font-weight: 700;
+      font-size: 16px;
+      animation: pulse 0.6s infinite alternate;
+    }
+
+    @keyframes pulse {
+      from { opacity: 1; }
+      to   { opacity: 0.4; }
+    }
+  </style>
+</head>
+<body>
+<div class="container">
+  <h1>Alarm Clock</h1>
+
+  <div id="clock">00:00:00</div>
+  <div id="date"></div>
+
+  <div class="alarm-section">
+    <label>アラーム時刻を設定</label>
+    <input type="time" id="alarm-time" />
+    <div class="btn-row">
+      <button id="btn-set">セット</button>
+      <button id="btn-cancel">クリア</button>
+    </div>
+  </div>
+
+  <button id="btn-stop">アラームを止める</button>
+  <div id="status"></div>
+</div>
+
+<script>
+  const clockEl  = document.getElementById('clock');
+  const dateEl   = document.getElementById('date');
+  const inputEl  = document.getElementById('alarm-time');
+  const statusEl = document.getElementById('status');
+  const btnSet   = document.getElementById('btn-set');
+  const btnCanel = document.getElementById('btn-cancel');
+  const btnStop  = document.getElementById('btn-stop');
+
+  let alarmTime   = null;
+  let ringing     = false;
+  let audioCtx    = null;
+  let oscillators = [];
+
+  const weekdays = ['日','月','火','水','木','金','土'];
+
+  function pad(n) { return String(n).padStart(2, '0'); }
+
+  function tick() {
+    const now = new Date();
+    const hh  = pad(now.getHours());
+    const mm  = pad(now.getMinutes());
+    const ss  = pad(now.getSeconds());
+    clockEl.textContent = `${hh}:${mm}:${ss}`;
+
+    const wd = weekdays[now.getDay()];
+    dateEl.textContent =
+      `${now.getFullYear()}年${now.getMonth()+1}月${now.getDate()}日（${wd}）`;
+
+    if (alarmTime && !ringing && ss === '00' && `${hh}:${mm}` === alarmTime) {
+      startRinging();
+    }
+  }
+
+  function startRinging() {
+    ringing = true;
+    statusEl.textContent = '🔔 アラームが鳴っています！';
+    statusEl.className = 'ringing';
+    btnStop.style.display = 'block';
+    playAlarm();
+  }
+
+  function stopRinging() {
+    ringing = false;
+    oscillators.forEach(o => { try { o.stop(); } catch(_) {} });
+    oscillators = [];
+    btnStop.style.display = 'none';
+    statusEl.className = '';
+    statusEl.textContent = alarmTime ? `アラームセット: ${alarmTime}` : '';
+  }
+
+  function playAlarm() {
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+    function beep(freq, startTime, duration) {
+      const osc  = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, startTime);
+      gain.gain.setValueAtTime(0.4, startTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, startTime + duration);
+      osc.start(startTime);
+      osc.stop(startTime + duration);
+      oscillators.push(osc);
+    }
+
+    const t = audioCtx.currentTime;
+    [880, 1046, 880, 1046].forEach((freq, i) => beep(freq, t + i * 0.35, 0.3));
+
+    if (ringing) setTimeout(playAlarm, 1600);
+  }
+
+  btnSet.addEventListener('click', () => {
+    const val = inputEl.value;
+    if (!val) { statusEl.textContent = '時刻を入力してください'; return; }
+    alarmTime = val;
+    statusEl.className = '';
+    statusEl.textContent = `アラームセット: ${alarmTime}`;
+  });
+
+  btnCanel.addEventListener('click', () => {
+    alarmTime = null;
+    stopRinging();
+    inputEl.value = '';
+    statusEl.textContent = '';
+  });
+
+  btnStop.addEventListener('click', stopRinging);
+
+  setInterval(tick, 1000);
+  tick();
+</script>
+</body>
+</html>
